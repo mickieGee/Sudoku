@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Sudoku</title>
-<meta name="claude:search" content="An ad-free sudoku game with a random puzzle generator and four difficulty levels. Tap a cell and a number to play, switch to notes mode to pencil in small candidates, multi-select cells to note several at once, and undo or redo moves. A settings panel turns mistake checking on or off.">
+<meta name="claude:search" content="An ad-free sudoku game with classic and killer modes, a random puzzle generator and four difficulty levels. Tap a cell and a number to play, switch to notes mode to pencil in small candidates, multi-select cells to note several at once, and undo or redo moves. A settings panel turns mistake checking on or off.">
 <meta name="theme-color" content="#ffffff">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -13,19 +13,48 @@
 </head>
 <body>
 <main id="app">
+<section id="home" class="screen home">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="110" fill="var(--accent)"/><g stroke="var(--accent-ink)" stroke-width="12" fill="none"><rect x="96" y="96" width="320" height="320" rx="14"/><path d="M203 96v320M309 96v320M96 203h320M96 309h320"/></g><text x="256" y="292" font-family="system-ui,sans-serif" font-size="110" font-weight="700" fill="var(--accent-ink)" text-anchor="middle">9</text></svg>
+    <h1>Sudoku</h1>
+  </div>
+  <div id="continue-list" class="continue-list"></div>
+  <h2 class="section-title">New game</h2>
+  <div class="modes">
+    <button type="button" class="mode" data-mode="classic">
+      <span class="mode-art classic-art" aria-hidden="true"></span>
+      <span><b>Classic</b><small>Rows, columns and boxes</small></span>
+    </button>
+    <button type="button" class="mode" data-mode="killer">
+      <span class="mode-art killer-art" aria-hidden="true"></span>
+      <span><b>Killer</b><small>Cages that add up to a sum</small></span>
+    </button>
+  </div>
+  <button id="home-settings" type="button" class="chip settings-chip"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3.2h-4l-.4 2.7a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.6 7.6 0 0 0 1.7 1l.4 2.7h4l.4-2.7a7.6 7.6 0 0 0 1.7-1l2.5 1 2-3.5zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg> Settings</button>
+</section>
+
+<section id="game" class="screen game" hidden>
   <header class="top">
-    <button id="btn-new" class="chip" type="button">New game</button>
+    <button id="btn-home" class="icon" type="button" aria-label="Home">
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M12 3 2 12h3v8h6v-6h2v6h6v-8h3z"/></svg>
+    </button>
     <div class="status">
+      <span id="lbl-mode">Classic</span>
       <span id="lbl-diff">Medium</span>
       <span id="lbl-time">0:00</span>
     </div>
-    <button id="btn-settings" class="icon" type="button" aria-label="Settings">
-      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3.2h-4l-.4 2.7a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.6 7.6 0 0 0 1.7 1l.4 2.7h4l.4-2.7a7.6 7.6 0 0 0 1.7-1l2.5 1 2-3.5zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>
-    </button>
+    <div class="top-right">
+      <button id="btn-new" class="icon" type="button" aria-label="New game">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+      </button>
+      <button id="btn-settings" class="icon" type="button" aria-label="Settings">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3.2h-4l-.4 2.7a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.6 7.6 0 0 0 1.7 1l.4 2.7h4l.4-2.7a7.6 7.6 0 0 0 1.7-1l2.5 1 2-3.5zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>
+      </button>
+    </div>
   </header>
 
   <section class="board-wrap">
-    <div id="board" class="board" role="grid" aria-label="Sudoku board"></div>
+    <div id="board" class="board" role="grid" aria-label="Sudoku board"><svg id="cages" class="cages" viewBox="0 0 9 9" aria-hidden="true"></svg></div>
   </section>
 
   <nav class="tools">
@@ -52,13 +81,14 @@
   </nav>
 
   <section id="pad" class="pad" aria-label="Number pad"></section>
+</section>
 </main>
 
 <div id="toast" class="toast" role="status" hidden></div>
 
 <div id="sheet-new" class="sheet" hidden>
   <div class="card">
-    <h2>New game</h2>
+    <h2 id="new-title">New game</h2>
     <p class="muted">Pick a difficulty. Your current game will be replaced.</p>
     <div id="diff-list" class="diff-list"></div>
     <button type="button" class="link" data-close>Cancel</button>
@@ -78,6 +108,7 @@
     <h2>Solved!</h2>
     <p id="won-text" class="muted"></p>
     <button type="button" class="primary" id="btn-won-new">New game</button>
+    <button type="button" class="link" id="btn-won-home">Home</button>
     <button type="button" class="link" data-close>Look at the board</button>
   </div>
 </div>

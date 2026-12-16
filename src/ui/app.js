@@ -1,19 +1,43 @@
 // Web UI. All game rules live in ../core; this file only draws and handles input.
 import { Game } from '../core/game.js';
 import { generate, DIFFICULTIES } from '../core/generator.js';
+import { generateKiller, KILLER_DIFFICULTIES } from '../core/killer.js';
 import { PEERS, bitOf } from '../core/board.js';
 import { load, save } from './storage.js';
 
 const $ = (id) => document.getElementById(id);
 
+// ---------- modes ----------
+const MODES = {
+  classic: {
+    label: 'Classic',
+    levels: DIFFICULTIES,
+    hints: { easy: 'Relaxed', medium: 'A bit more thinking', hard: 'Needs pairs and pointing', expert: 'Advanced techniques' },
+    make: (d) => generate(d),
+  },
+  killer: {
+    label: 'Killer',
+    levels: KILLER_DIFFICULTIES,
+    hints: { easy: 'Small cages, some numbers given', medium: 'Small to medium cages', hard: 'Bigger cages, few numbers given', expert: 'Big cages' },
+    make: (d) => generateKiller(d),
+  },
+};
+
+// ---------- settings ----------
 const DEFAULT_SETTINGS = {
+  theme: 'system',      // 'system' | 'light' | 'dark'
+  padLayout: 'line',    // 'line' | 'grid'
   mistakes: false,      // mistake checking (off by default, as requested)
-  highlightSame: true,  // highlight cells with the same number
-  highlightPeers: true, // shade row, column and box of the selected cell
-  autoNotes: true,      // remove a note from the row/col/box when that number is placed
+  highlightSame: true,
+  highlightPeers: true,
+  autoNotes: true,
   showTimer: true,
 };
-const SETTING_INFO = [
+const CHOICES = [
+  ['theme', 'Theme', [['system', 'Device'], ['light', 'Light'], ['dark', 'Dark']]],
+  ['padLayout', 'Number pad', [['line', 'One line'], ['grid', '3 × 3 grid']]],
+];
+const TOGGLES = [
   ['mistakes', 'Mistake checking', 'Show wrong numbers in red'],
   ['highlightSame', 'Highlight same numbers', 'Shade every cell with the selected number'],
   ['highlightPeers', 'Highlight row, column and box', 'Shade the area around the selected cell'],
@@ -22,14 +46,30 @@ const SETTING_INFO = [
 ];
 
 const settings = { ...DEFAULT_SETTINGS, ...load('settings', {}) };
+
+// ---------- state ----------
+let mode = 'classic';
 let game = null;
 let selected = new Set();
 let cursor = 40;
 let notesMode = false;
 let selectMode = false;
+let pendingMode = 'classic'; // mode chosen in the new-game sheet
+
+// one saved game per mode; older versions saved a single classic game
+{
+  const old = load('game', null);
+  if (old && !load('game.classic', null)) save('game.classic', old);
+}
+const loadGame = (m) => {
+  const o = load('game.' + m, null);
+  if (!o || o.v !== 1 || !Array.isArray(o.puzzle)) return null;
+  try { return Game.fromJSON(o); } catch { return null; }
+};
 
 // ---------- build DOM ----------
 const boardEl = $('board');
+const cagesEl = $('cages');
 const cells = [];
 for (let i = 0; i < 81; i++) {
   const c = document.createElement('div');
@@ -37,9 +77,9 @@ for (let i = 0; i < 81; i++) {
   c.dataset.i = i;
   c.setAttribute('role', 'gridcell');
   c.innerHTML = '<span class="val"></span><div class="notes">' +
-    Array.from({ length: 9 }, () => '<span></span>').join('') + '</div>';
+    Array.from({ length: 9 }, () => '<span></span>').join('') + '</div><span class="sum" hidden></span>';
   boardEl.appendChild(c);
-  cells.push({ el: c, val: c.firstChild, notes: [...c.lastChild.children] });
+  cells.push({ el: c, val: c.children[0], notes: [...c.children[1].children], sum: c.children[2] });
 }
 
 const padEl = $('pad');
@@ -48,19 +88,82 @@ padEl.innerHTML = Array.from({ length: 9 }, (_, k) =>
 ).join('');
 const padBtns = [...padEl.children];
 
-$('diff-list').innerHTML = Object.entries(DIFFICULTIES).map(([key, d]) =>
-  `<button type="button" data-diff="${key}">${d.label} <small>${DIFF_HINT(key)}</small></button>`
-).join('');
-function DIFF_HINT(k) {
-  return { easy: 'Relaxed', medium: 'A bit more thinking', hard: 'Needs pairs and pointing', expert: 'Advanced techniques' }[k];
+// ---------- theme ----------
+const darkQuery = window.matchMedia?.('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const root = document.documentElement;
+  if (settings.theme === 'system') delete root.dataset.theme;
+  else root.dataset.theme = settings.theme;
+  const dark = settings.theme === 'dark' || (settings.theme === 'system' && darkQuery?.matches);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#111318' : '#ffffff');
+}
+darkQuery?.addEventListener?.('change', applyTheme);
+
+// ---------- settings sheet ----------
+function renderSettings() {
+  $('settings-list').innerHTML =
+    CHOICES.map(([key, label, opts]) => `
+      <div class="seg-row"><span>${label}</span>
+        <div class="seg" role="group" aria-label="${label}">
+          ${opts.map(([v, t]) => `<button type="button" data-key="${key}" data-val="${v}" aria-pressed="${settings[key] === v}">${t}</button>`).join('')}
+        </div>
+      </div>`).join('') +
+    TOGGLES.map(([key, label, hint]) => `
+      <label class="setting">
+        <div><span>${label}</span>${hint ? `<small>${hint}</small>` : ''}</div>
+        <input type="checkbox" class="switch" data-key="${key}" ${settings[key] ? 'checked' : ''}>
+      </label>`).join('');
+}
+function changeSetting(key, value) {
+  settings[key] = value;
+  save('settings', settings);
+  applyTheme();
+  if (game) render();
 }
 
-function renderSettings() {
-  $('settings-list').innerHTML = SETTING_INFO.map(([key, label, hint]) => `
-    <label class="setting">
-      <div><span>${label}</span>${hint ? `<small>${hint}</small>` : ''}</div>
-      <input type="checkbox" class="switch" data-key="${key}" ${settings[key] ? 'checked' : ''}>
-    </label>`).join('');
+// ---------- killer cage outlines ----------
+// Dashed lines drawn just inside each cage's border. Units are cells (0..9).
+function drawCages() {
+  if (!game || game.variant !== 'killer' || !game.cages) {
+    cagesEl.innerHTML = '';
+    for (const c of cells) c.sum.hidden = true;
+    return;
+  }
+  const cageOf = new Int16Array(81).fill(-1);
+  game.cages.forEach((cg, k) => cg.cells.forEach((i) => { cageOf[i] = k; }));
+  const same = (r, c, k) => r >= 0 && r < 9 && c >= 0 && c < 9 && cageOf[r * 9 + c] === k;
+  const e = 0.09;
+  let d = '';
+  for (let i = 0; i < 81; i++) {
+    const r = (i / 9) | 0, c = i % 9, k = cageOf[i];
+    // end point along a side: inset if the neighbour is outside the cage,
+    // reaching into the neighbour on an inner corner, else the cell edge
+    const end = (nr, nc, dr, dc, inner, edge) =>
+      !same(nr, nc, k) ? inner : same(nr + dr, nc + dc, k) ? edge + (edge > inner ? e : -e) : edge;
+    if (!same(r - 1, c, k)) { // top
+      const y = r + e;
+      d += `M${end(r, c - 1, -1, 0, c + e, c)} ${y}H${end(r, c + 1, -1, 0, c + 1 - e, c + 1)}`;
+    }
+    if (!same(r + 1, c, k)) { // bottom
+      const y = r + 1 - e;
+      d += `M${end(r, c - 1, 1, 0, c + e, c)} ${y}H${end(r, c + 1, 1, 0, c + 1 - e, c + 1)}`;
+    }
+    if (!same(r, c - 1, k)) { // left
+      const x = c + e;
+      d += `M${x} ${end(r - 1, c, 0, -1, r + e, r)}V${end(r + 1, c, 0, -1, r + 1 - e, r + 1)}`;
+    }
+    if (!same(r, c + 1, k)) { // right
+      const x = c + 1 - e;
+      d += `M${x} ${end(r - 1, c, 0, 1, r + e, r)}V${end(r + 1, c, 0, 1, r + 1 - e, r + 1)}`;
+    }
+  }
+  cagesEl.innerHTML = `<path d="${d}"/>`;
+  for (const c of cells) c.sum.hidden = true;
+  for (const cg of game.cages) {
+    const s = cells[cg.cells[0]].sum; // cells are sorted, so this is the top-left cell
+    s.textContent = cg.sum;
+    s.hidden = false;
+  }
 }
 
 // ---------- rendering ----------
@@ -90,17 +193,17 @@ function render() {
       (settings.mistakes && !g.isGiven(i) && g.isWrong(i) ? ' wrong' : '');
   }
 
-  for (const b of padBtns) {
-    const d = +b.dataset.d;
-    b.classList.toggle('done', g.countOf(d) >= 9);
-  }
+  for (const b of padBtns) b.classList.toggle('done', g.countOf(+b.dataset.d) >= 9);
   padEl.classList.toggle('notes-mode', notesMode);
+  padEl.classList.toggle('grid3', settings.padLayout === 'grid');
+  boardEl.classList.toggle('killer', g.variant === 'killer');
 
   $('btn-undo').disabled = !g.canUndo;
   $('btn-redo').disabled = !g.canRedo;
   setToggle($('btn-notes'), notesMode, notesMode ? 'On' : 'Off');
   setToggle($('btn-select'), selectMode, selectMode ? String(selected.size) : 'Off');
-  $('lbl-diff').textContent = DIFFICULTIES[g.difficulty]?.label || '';
+  $('lbl-mode').textContent = MODES[g.variant]?.label || '';
+  $('lbl-diff').textContent = MODES[g.variant]?.levels[g.difficulty]?.label || '';
   $('lbl-time').hidden = !settings.showTimer;
   renderTime();
 }
@@ -110,28 +213,83 @@ function setToggle(btn, on, text) {
   btn.querySelector('.pill').textContent = text;
 }
 
-function renderTime() {
-  const s = game.elapsed;
+const fmtTime = (s) => {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
-  $('lbl-time').textContent = (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(sec).padStart(2, '0');
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(sec).padStart(2, '0');
+};
+function renderTime() { $('lbl-time').textContent = fmtTime(game.elapsed); }
+
+// ---------- screens ----------
+function showHome() {
+  if (game) persist();
+  closeSheets();
+  $('game').hidden = true;
+  $('home').hidden = false;
+  renderHome();
 }
 
-// ---------- game flow ----------
-function persist() { save('game', game.toJSON()); }
+function showGame() {
+  $('home').hidden = true;
+  $('game').hidden = false;
+  drawCages();
+  render();
+}
 
-function startNew(difficulty) {
-  $('lbl-diff').textContent = 'Generating…';
-  // let the label paint before the (short) generation work
+function renderHome() {
+  $('continue-list').innerHTML = Object.keys(MODES).map((m) => {
+    const g = m === mode && game ? game : loadGame(m);
+    if (!g || g.solvedAt) return '';
+    const lvl = MODES[m].levels[g.difficulty]?.label || '';
+    return `<button type="button" class="cont" data-continue="${m}">
+      <span><b>Continue ${MODES[m].label}</b><small>${lvl} · ${fmtTime(g.elapsed)}</small></span>
+      <span class="go" aria-hidden="true">▶</span></button>`;
+  }).join('');
+}
+
+// Android back button / browser back: #play is the game, no hash is home.
+function goGame() { if (location.hash !== '#play') location.hash = 'play'; else showGame(); }
+function goHome() { if (location.hash === '#play') history.back(); else showHome(); }
+window.addEventListener('hashchange', () => {
+  if (location.hash === '#play' && game) showGame(); else showHome();
+});
+
+// ---------- game flow ----------
+function persist() { if (game) save('game.' + game.variant, game.toJSON()); }
+
+function openGame(m, g) {
+  if (game && game !== g) persist();
+  mode = m;
+  game = g;
+  selected = new Set([40]);
+  cursor = 40;
+  notesMode = false;
+  selectMode = false;
+  autoNotes.active = false;
+  save('lastMode', m);
+  goGame();
+}
+
+function startNew(m, difficulty) {
+  closeSheets();
+  toast('Making a new puzzle…');
+  // let the message paint before the generation work
   setTimeout(() => {
-    game = new Game(generate(difficulty));
-    selected = new Set([40]);
-    cursor = 40;
-    notesMode = false;
-    selectMode = false;
-    save('lastDifficulty', difficulty);
-    persist();
-    render();
-  }, 20);
+    const g = new Game(MODES[m].make(difficulty));
+    save('lastDifficulty.' + m, difficulty);
+    openGame(m, g);
+    save('game.' + m, g.toJSON());
+    hideToast();
+  }, 30);
+}
+
+function openNewSheet(m) {
+  pendingMode = m;
+  const md = MODES[m];
+  $('new-title').textContent = `New ${md.label} game`;
+  $('diff-list').innerHTML = Object.entries(md.levels).map(([key, d]) =>
+    `<button type="button" data-diff="${key}">${d.label} <small>${md.hints[key]}</small></button>`
+  ).join('');
+  openSheet('sheet-new');
 }
 
 function afterEdit(changed) {
@@ -141,7 +299,7 @@ function afterEdit(changed) {
   if (game.isFull()) {
     if (game.isSolved()) {
       if (!game.solvedAt) { game.solvedAt = Date.now(); persist(); }
-      $('won-text').textContent = `${DIFFICULTIES[game.difficulty].label} puzzle in ${$('lbl-time').textContent}.`;
+      $('won-text').textContent = `${MODES[game.variant].label} · ${MODES[game.variant].levels[game.difficulty].label} in ${fmtTime(game.elapsed)}.`;
       openSheet('sheet-won');
     } else {
       toast('The grid is full, but something is not right yet.');
@@ -201,7 +359,7 @@ boardEl.addEventListener('pointerdown', (e) => {
     drag = { add, last: i };
   } else {
     selected = new Set([i]);
-    drag = { add: true, last: i, single: true };
+    drag = { add: true, last: i };
   }
   render();
 });
@@ -211,10 +369,6 @@ window.addEventListener('pointermove', (e) => {
   const i = cellAt(e.clientX, e.clientY);
   if (i < 0 || i === drag.last) return;
   drag.last = i;
-  if (drag.single) {
-    // dragging from a single cell turns into a multi-select
-    drag.single = false;
-  }
   cursor = i;
   if (drag.add) selected.add(i); else selected.delete(i);
   render();
@@ -232,23 +386,39 @@ $('btn-redo').addEventListener('click', redo);
 $('btn-erase').addEventListener('click', erase);
 $('btn-notes').addEventListener('click', toggleNotes);
 $('btn-select').addEventListener('click', toggleSelect);
-$('btn-new').addEventListener('click', () => openSheet('sheet-new'));
-$('btn-settings').addEventListener('click', () => { renderSettings(); openSheet('sheet-settings'); });
-$('btn-won-new').addEventListener('click', () => { closeSheets(); openSheet('sheet-new'); });
+$('btn-home').addEventListener('click', goHome);
+$('btn-new').addEventListener('click', () => openNewSheet(mode));
+const openSettings = () => { renderSettings(); openSheet('sheet-settings'); };
+$('btn-settings').addEventListener('click', openSettings);
+$('home-settings').addEventListener('click', openSettings);
+$('btn-won-new').addEventListener('click', () => openNewSheet(mode));
+$('btn-won-home').addEventListener('click', () => { closeSheets(); goHome(); });
+
+document.querySelector('.modes').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-mode]');
+  if (b) openNewSheet(b.dataset.mode);
+});
+$('continue-list').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-continue]');
+  if (!b) return;
+  const m = b.dataset.continue;
+  openGame(m, m === mode && game ? game : loadGame(m));
+});
 
 $('diff-list').addEventListener('click', (e) => {
   const b = e.target.closest('[data-diff]');
-  if (!b) return;
-  closeSheets();
-  startNew(b.dataset.diff);
+  if (b) startNew(pendingMode, b.dataset.diff);
 });
 
 $('settings-list').addEventListener('change', (e) => {
   const key = e.target.dataset.key;
-  if (!key) return;
-  settings[key] = e.target.checked;
-  save('settings', settings);
-  render();
+  if (key) changeSetting(key, e.target.checked);
+});
+$('settings-list').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-val]');
+  if (!b) return;
+  changeSetting(b.dataset.key, b.dataset.val);
+  for (const x of b.parentElement.children) x.setAttribute('aria-pressed', String(x === b));
 });
 
 for (const s of document.querySelectorAll('.sheet')) {
@@ -260,6 +430,7 @@ for (const s of document.querySelectorAll('.sheet')) {
 function openSheet(id) { closeSheets(); $(id).hidden = false; }
 function closeSheets() { for (const s of document.querySelectorAll('.sheet')) s.hidden = true; }
 const sheetOpen = () => [...document.querySelectorAll('.sheet')].some((s) => !s.hidden);
+const inGame = () => !$('game').hidden;
 
 let toastTimer = 0;
 function toast(msg) {
@@ -267,12 +438,14 @@ function toast(msg) {
   t.textContent = msg;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+  toastTimer = setTimeout(hideToast, 2600);
 }
+function hideToast() { $('toast').hidden = true; }
 
 // ---------- keyboard (desktop) ----------
 window.addEventListener('keydown', (e) => {
   if (sheetOpen()) { if (e.key === 'Escape') closeSheets(); return; }
+  if (!inGame()) return;
   const k = e.key;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && (k === 'z' || k === 'Z')) { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
@@ -283,16 +456,12 @@ window.addEventListener('keydown', (e) => {
   if (k === 'n' || k === 'N') { toggleNotes(); return; }
   if (k === 's' || k === 'S') { toggleSelect(); return; }
   if (k === 'Escape') { selectMode = false; selected = new Set([cursor]); render(); return; }
-  const moves = { ArrowUp: -9, ArrowDown: 9, ArrowLeft: -1, ArrowRight: 1 };
+  const moves = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
   if (k in moves) {
     e.preventDefault();
-    const r = Math.floor(cursor / 9), c = cursor % 9;
-    let nr = r, nc = c;
-    if (k === 'ArrowUp') nr = (r + 8) % 9;
-    if (k === 'ArrowDown') nr = (r + 1) % 9;
-    if (k === 'ArrowLeft') nc = (c + 8) % 9;
-    if (k === 'ArrowRight') nc = (c + 1) % 9;
-    cursor = nr * 9 + nc;
+    const [dr, dc] = moves[k];
+    const r = (Math.floor(cursor / 9) + dr + 9) % 9, c = (cursor % 9 + dc + 9) % 9;
+    cursor = r * 9 + c;
     if (selectMode || e.shiftKey) selected.add(cursor); else selected = new Set([cursor]);
     render();
   }
@@ -300,27 +469,20 @@ window.addEventListener('keydown', (e) => {
 
 // ---------- timer ----------
 setInterval(() => {
-  if (!game || document.hidden || game.solvedAt || sheetOpen()) return;
+  if (!game || !inGame() || document.hidden || game.solvedAt || sheetOpen()) return;
   game.elapsed++;
   renderTime();
   if (game.elapsed % 5 === 0) persist();
 }, 1000);
-document.addEventListener('visibilitychange', () => { if (document.hidden && game) persist(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
 
 // ---------- boot ----------
-const saved = load('game', null);
-if (saved && saved.v === 1 && Array.isArray(saved.puzzle)) {
-  try { game = Game.fromJSON(saved); } catch { game = null; }
-}
-if (game) {
-  selected = new Set([cursor]);
-  render();
-} else {
-  game = new Game(generate(load('lastDifficulty', 'medium')));
-  selected = new Set([cursor]);
-  persist();
-  render();
-}
+applyTheme();
+mode = load('lastMode', 'classic');
+if (!MODES[mode]) mode = 'classic';
+game = loadGame(mode);
+selected = new Set([cursor]);
+if (location.hash === '#play' && game) showGame(); else showHome();
 
 // ---------- offline / install support ----------
 // Ignored where service workers aren't allowed (e.g. inside the Claude preview).

@@ -68,3 +68,30 @@ test('solving the puzzle is detected', () => {
   for (let i = 0; i < 81; i++) if (!p.puzzle[i]) g.setValue([i], p.solution[i]);
   assert.ok(g.isSolved());
 });
+
+import { generateKiller, countKillerSolutions, KILLER_DIFFICULTIES } from '../src/core/killer.js';
+
+for (const d of Object.keys(KILLER_DIFFICULTIES)) {
+  test(`killer ${d}: cages cover the grid, sums match, unique solution`, () => {
+    for (let k = 0; k < 3; k++) {
+      const g = generateKiller(d, 900 + k);
+      assert.ok(validSolution(g.solution));
+      const seen = new Set();
+      for (const c of g.cages) {
+        const digits = c.cells.map((i) => g.solution[i]);
+        assert.equal(new Set(digits).size, digits.length, 'no repeats in a cage');
+        assert.equal(digits.reduce((a, b) => a + b, 0), c.sum);
+        c.cells.forEach((i) => seen.add(i));
+      }
+      assert.equal(seen.size, 81);
+      assert.equal(countKillerSolutions(g.puzzle, g.cages, 2), 1);
+    }
+  });
+}
+
+test('killer game round-trips with its cages', () => {
+  const g = new Game(generateKiller('easy', 5));
+  const h = Game.fromJSON(JSON.parse(JSON.stringify(g.toJSON())));
+  assert.equal(h.variant, 'killer');
+  assert.deepEqual(h.cages, g.cages);
+});

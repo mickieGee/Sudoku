@@ -3,7 +3,9 @@
 import { CELLS, PEERS, bitOf } from './board.js';
 
 export class Game {
-  constructor({ puzzle, solution, difficulty = 'medium', seed = 0 }) {
+  constructor({ puzzle, solution, difficulty = 'medium', seed = 0, variant = 'classic', cages = null }) {
+    this.variant = variant; // 'classic' | 'killer'
+    this.cages = cages;     // killer only: [{ cells: [...], sum }]
     this.puzzle = Int8Array.from(puzzle);
     this.solution = Int8Array.from(solution);
     this.difficulty = difficulty;
@@ -117,6 +119,8 @@ export class Game {
       notes: Array.from(this.notes),
       undo: this.undoStack,
       redo: this.redoStack,
+      variant: this.variant,
+      cages: this.cages,
       difficulty: this.difficulty,
       seed: this.seed,
       elapsed: this.elapsed,

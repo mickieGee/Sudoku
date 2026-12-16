@@ -1,11 +1,11 @@
 // Service worker: lets the installed app work offline.
 // Network first, so a new version shows up as soon as the phone is online;
 // falls back to the cached copy when offline.
-const CACHE = 'sudoku-v1';
+const CACHE = 'sudoku-v2';
 const FILES = [
   './', './index.html', './styles.css', './manifest.webmanifest', './icon.svg',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
-  './src/core/board.js', './src/core/solver.js', './src/core/generator.js', './src/core/game.js',
+  './src/core/board.js', './src/core/solver.js', './src/core/generator.js', './src/core/game.js', './src/core/killer.js',
   './src/ui/app.js', './src/ui/storage.js',
 ];
 
