@@ -1,0 +1,11 @@
+{
+  "appId": "io.github.mickiegee.sudoku",
+  "appName": "Sudoku",
+  "webDir": "www",
+  "server": {
+    "url": "https://mickiegee.github.io/Sudoku/",
+    "allowNavigation": ["mickiegee.github.io"],
+    "errorPath": "offline.html"
+  },
+  "android": { "backgroundColor": "#ffffff" }
+}
