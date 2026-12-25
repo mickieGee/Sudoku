@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generate, DIFFICULTIES } from '../src/core/generator.js';
-import { countSolutions, grade } from '../src/core/solver.js';
+import { countSolutions } from '../src/core/solver.js';
+import { grade, findHint } from '../src/core/logic.js';
+import { describe } from '../src/ui/hints.js';
 import { Game } from '../src/core/game.js';
 import { PEERS, bitOf } from '../src/core/board.js';
 
@@ -17,10 +19,10 @@ for (const d of Object.keys(DIFFICULTIES)) {
       assert.ok(validSolution(g.solution));
       assert.equal(countSolutions(g.puzzle, 2), 1);
       g.puzzle.forEach((v, i) => v && assert.equal(v, g.solution[i]));
-      const r = grade(g.puzzle, 3);
-      if (d === 'expert') assert.equal(r.solved, false);
-      else assert.ok(r.solved);
-      if (d === 'hard') assert.ok(r.level >= 2);
+      const r = grade(g.puzzle);
+      assert.ok(r.solved, 'solvable without guessing');
+      assert.deepEqual(r.grid, Int8Array.from(g.solution));
+      assert.ok(r.level >= DIFFICULTIES[d].minLevel && r.level <= DIFFICULTIES[d].maxLevel);
     }
   });
 }
@@ -85,6 +87,9 @@ for (const d of Object.keys(KILLER_DIFFICULTIES)) {
       }
       assert.equal(seen.size, 81);
       assert.equal(countKillerSolutions(g.puzzle, g.cages, 2), 1);
+      const r = grade(g.puzzle, undefined, g.cages);
+      assert.ok(r.solved, 'solvable without guessing');
+      assert.ok(r.level >= KILLER_DIFFICULTIES[d].minLevel && r.level <= KILLER_DIFFICULTIES[d].maxLevel);
     }
   });
 }
@@ -95,3 +100,35 @@ test('killer game round-trips with its cages', () => {
   assert.equal(h.variant, 'killer');
   assert.deepEqual(h.cages, g.cages);
 });
+
+// Play whole games on hints alone, starting from the givens plus a few correct
+// numbers in random places (players don't fill the grid in the solver's order).
+for (const [name, make] of [['classic', generate], ['killer', generateKiller]]) {
+  for (const d of ['easy', 'medium', 'hard', 'expert']) {
+    test(`hints finish a ${name} ${d} game and never give a number away`, () => {
+      for (let seed = 0; seed < 4; seed++) {
+        const { puzzle, solution, cages } = make(d, 70 + seed);
+        const values = Int8Array.from(puzzle);
+        for (let i = seed; seed && i < 81; i += 17) values[i] = solution[i];
+        while (values.includes(0)) {
+          const steps = findHint(values, cages);
+          assert.ok(steps, 'there is always a next step');
+          steps.forEach((s, k) => {
+            const { title, text } = describe(s, !!cages);
+            assert.ok(title && !/undefined|NaN/.test(text));
+            // the only digits in a text are row/column numbers, counts and 45s
+            const rest = text.replace(/(rows?|columns?) \d( to \d)?|\d × 45 = \d+|\b45\b|[23] (outlined|striped|shaded|numbers|of the|columns|rows)/g, '');
+            assert.ok(!/\d/.test(rest), text);
+            if (k < steps.length - 1) {
+              for (const [i, mask] of s.elims) assert.equal(mask & bitOf(solution[i]), 0, `${s.tech} crossed off the answer`);
+            } else {
+              assert.equal(s.place[1], solution[s.place[0]], s.tech);
+            }
+          });
+          const [i, digit] = steps.at(-1).place;
+          values[i] = digit;
+        }
+      }
+    });
+  }
+}

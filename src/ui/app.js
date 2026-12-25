@@ -3,6 +3,8 @@ import { Game } from '../core/game.js';
 import { generate, DIFFICULTIES } from '../core/generator.js';
 import { generateKiller, KILLER_DIFFICULTIES } from '../core/killer.js';
 import { PEERS, bitOf } from '../core/board.js';
+import { findHint, tightestCell } from '../core/logic.js';
+import { describe } from './hints.js';
 import { load, save } from './storage.js';
 
 const $ = (id) => document.getElementById(id);
@@ -12,13 +14,13 @@ const MODES = {
   classic: {
     label: 'Classic',
     levels: DIFFICULTIES,
-    hints: { easy: 'Relaxed', medium: 'A bit more thinking', hard: 'Needs pairs and pointing', expert: 'Advanced techniques' },
+    about: { easy: 'Relaxed', medium: 'Fewer numbers to start with', hard: 'Needs pairs and pointing', expert: 'Needs an X-wing or swordfish' },
     make: (d) => generate(d),
   },
   killer: {
     label: 'Killer',
     levels: KILLER_DIFFICULTIES,
-    hints: { easy: 'Small cages, some numbers given', medium: 'Small to medium cages', hard: 'Bigger cages, few numbers given', expert: 'Big cages' },
+    about: { easy: 'Small cages, simple sums', medium: 'Needs the rule of 45 or pointing', hard: 'Needs pairs and cage logic', expert: 'Big cages, advanced techniques' },
     make: (d) => generateKiller(d),
   },
 };
@@ -54,6 +56,7 @@ let selected = new Set();
 let cursor = 40;
 let notesMode = false;
 let selectMode = false;
+let hint = null; // open hint, see showHint()
 let pendingMode = 'classic'; // mode chosen in the new-game sheet
 
 // one saved game per mode; older versions saved a single classic game
@@ -172,7 +175,7 @@ function render() {
   const g = game;
   const single = selected.size === 1 ? [...selected][0] : -1;
   const focusVal = single >= 0 ? g.values[single] : 0;
-  const peerSet = single >= 0 && settings.highlightPeers ? new Set(PEERS[single]) : null;
+  const peerSet = single >= 0 && settings.highlightPeers && !hint ? new Set(PEERS[single]) : null;
 
   for (let i = 0; i < 81; i++) {
     const { el, val, notes } = cells[i];
@@ -190,16 +193,20 @@ function render() {
       (selected.has(i) ? (selected.size > 1 || selectMode ? ' multi' : ' sel') : '') +
       (!selected.has(i) && focusVal && settings.highlightSame && v === focusVal ? ' same' : '') +
       (!selected.has(i) && peerSet && peerSet.has(i) ? ' peer' : '') +
-      (settings.mistakes && !g.isGiven(i) && g.isWrong(i) ? ' wrong' : '');
+      (settings.mistakes && !g.isGiven(i) && g.isWrong(i) ? ' wrong' : '') +
+      hintClass(i);
   }
 
   for (const b of padBtns) b.classList.toggle('done', g.countOf(+b.dataset.d) >= 9);
   padEl.classList.toggle('notes-mode', notesMode);
-  padEl.classList.toggle('grid3', settings.padLayout === 'grid');
+  padEl.classList.toggle('grid3', settings.padLayout === 'grid' && !hint); // a hint needs the room
   boardEl.classList.toggle('killer', g.variant === 'killer');
 
   $('btn-undo').disabled = !g.canUndo;
   $('btn-redo').disabled = !g.canRedo;
+  $('btn-hint').disabled = g.isSolved();
+  $('btn-hint').setAttribute('aria-pressed', String(!!hint));
+  renderHint();
   setToggle($('btn-notes'), notesMode, notesMode ? 'On' : 'Off');
   setToggle($('btn-select'), selectMode, selectMode ? String(selected.size) : 'Off');
   $('lbl-mode').textContent = MODES[g.variant]?.label || '';
@@ -222,6 +229,7 @@ function renderTime() { $('lbl-time').textContent = fmtTime(game.elapsed); }
 // ---------- screens ----------
 function showHome() {
   if (game) persist();
+  hint = null;
   closeSheets();
   $('game').hidden = true;
   $('home').hidden = false;
@@ -264,6 +272,7 @@ function openGame(m, g) {
   cursor = 40;
   notesMode = false;
   selectMode = false;
+  hint = null;
   autoNotes.active = false;
   save('lastMode', m);
   goGame();
@@ -287,13 +296,15 @@ function openNewSheet(m) {
   const md = MODES[m];
   $('new-title').textContent = `New ${md.label} game`;
   $('diff-list').innerHTML = Object.entries(md.levels).map(([key, d]) =>
-    `<button type="button" data-diff="${key}">${d.label} <small>${md.hints[key]}</small></button>`
+    `<button type="button" data-diff="${key}">${d.label} <small>${md.about[key]}</small></button>`
   ).join('');
   openSheet('sheet-new');
 }
 
 function afterEdit(changed) {
   if (!changed) return;
+  // notes can be edited while a hint is open; a new number makes it outdated
+  if (hint && hint.values !== game.values.join('')) hint = null;
   persist();
   render();
   if (game.isFull()) {
@@ -338,6 +349,79 @@ function syncAutoNotes() {
     notesMode = autoNotes.before;
   }
 }
+
+// ---------- hints ----------
+// A hint walks through the steps that lead to the next number, one at a time.
+// It shows where to look and names the technique, but never gives the number.
+function showHint() {
+  const g = game;
+  const values = g.values.join('');
+  const wrong = [];
+  for (let i = 0; i < 81; i++) if (!g.isGiven(i) && g.isWrong(i)) wrong.push(i);
+  if (wrong.length) {
+    hint = { values, wrong, reveal: false };
+  } else {
+    const steps = findHint(g.values, g.cages);
+    if (steps) {
+      // start after the steps you already worked into your notes
+      const done = (s) => s.elims?.every(([i, m]) => g.notes[i] && !(g.notes[i] & m));
+      let at = 0;
+      while (done(steps[at])) at++;
+      hint = { values, steps, at };
+    } else {
+      hint = { values, stuck: tightestCell(g.values, g.cages) };
+    }
+  }
+  render();
+  $('hint').scrollIntoView({ block: 'nearest' });
+}
+function closeHint() { hint = null; render(); }
+
+function hintClass(i) {
+  if (!hint) return '';
+  if (hint.wrong) return hint.reveal && hint.wrong.includes(i) ? ' hint-cell' : '';
+  if (!hint.steps) return i === hint.stuck ? ' hint-cell' : '';
+  const s = hint.steps[hint.at];
+  if (s.elims?.some(([c]) => c === i)) return ' hint-elim';
+  if (s.cells.includes(i)) return ' hint-cell';
+  return s.area.includes(i) ? ' hint-area' : '';
+}
+
+function renderHint() {
+  $('hint').hidden = !hint;
+  if (!hint) return;
+  const { steps, at, wrong } = hint;
+  let title, text, count = '', next = '';
+  if (wrong) {
+    const one = wrong.length === 1;
+    title = 'Something is not right yet';
+    text = hint.reveal
+      ? `The outlined ${one ? 'cell is' : 'cells are'} wrong. Fix ${one ? 'it' : 'them'} first, then ask for a hint again.`
+      : `${one ? 'One number' : wrong.length + ' numbers'} you filled in ${one ? 'is' : 'are'} wrong, so a hint would lead you astray.`;
+    if (!hint.reveal) next = 'Show where';
+  } else if (steps) {
+    ({ title, text } = describe(steps[at], game.variant === 'killer'));
+    if (steps.length > 1) count = `Step ${at + 1} of ${steps.length}`;
+    if (at < steps.length - 1) next = 'Next step';
+  } else {
+    title = 'No logical step from here';
+    text = 'This puzzle needs something harder than an X-wing or swordfish. New puzzles no longer do. The outlined cell has the fewest options, so it is the best place to try one.';
+  }
+  $('hint-title').textContent = title;
+  $('hint-count').textContent = count;
+  $('hint-text').textContent = text;
+  $('hint-back').hidden = !steps || at === 0;
+  $('hint-next').hidden = !next;
+  $('hint-next').textContent = next;
+}
+
+$('btn-hint').addEventListener('click', () => (hint ? closeHint() : showHint()));
+$('hint-close').addEventListener('click', closeHint);
+$('hint-back').addEventListener('click', () => { hint.at--; render(); });
+$('hint-next').addEventListener('click', () => {
+  if (hint.wrong) hint.reveal = true; else hint.at++;
+  render();
+});
 
 // ---------- board input (tap, multi-select, drag) ----------
 let drag = null; // { add: boolean, last: index }
@@ -455,6 +539,8 @@ window.addEventListener('keydown', (e) => {
   if (k === 'Backspace' || k === 'Delete' || k === '0') { erase(); return; }
   if (k === 'n' || k === 'N') { toggleNotes(); return; }
   if (k === 's' || k === 'S') { toggleSelect(); return; }
+  if (k === 'h' || k === 'H') { if (hint) closeHint(); else if (!game.isSolved()) showHint(); return; }
+  if (k === 'Escape' && hint) { closeHint(); return; }
   if (k === 'Escape') { selectMode = false; selected = new Set([cursor]); render(); return; }
   const moves = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
   if (k in moves) {
