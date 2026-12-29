@@ -1,15 +1,18 @@
 // Killer sudoku: classic rules plus cages. Digits in a cage don't repeat and
-// add up to the cage's sum. Generator builds random cages over a random
-// solution, then adds the fewest givens needed for a unique solution.
-import { CELLS, ALL, PEERS, bitOf, bitCount } from './board.js';
+// add up to the cage's sum. The generator builds random cages over a random
+// solution, then adds givens until it can be solved with the techniques that
+// belong to the level (see logic.js).
+import { CELLS, ALL, PEERS, UNITS, bitOf, bitCount } from './board.js';
 import { randomSolution, mulberry32 } from './generator.js';
 import { shuffle } from './solver.js';
+import { grade } from './logic.js';
 
+// tries = how many puzzles to compare; the one with the fewest givens wins
 export const KILLER_DIFFICULTIES = {
-  easy:   { label: 'Easy',   sizes: [2, 2, 2, 3, 3],          extraGivens: 8 },
-  medium: { label: 'Medium', sizes: [2, 2, 3, 3, 3, 4],       extraGivens: 2 },
-  hard:   { label: 'Hard',   sizes: [2, 3, 3, 4, 4, 5],       extraGivens: 0 },
-  expert: { label: 'Expert', sizes: [3, 3, 4, 4, 5, 5],       extraGivens: 0 },
+  easy:   { label: 'Easy',   minLevel: 1, maxLevel: 1, sizes: [2, 2, 2, 3, 3],    extraGivens: 4, tries: 3 },
+  medium: { label: 'Medium', minLevel: 2, maxLevel: 2, sizes: [2, 2, 3, 3, 3, 4], extraGivens: 0, tries: 3 },
+  hard:   { label: 'Hard',   minLevel: 3, maxLevel: 3, sizes: [2, 3, 3, 4, 4, 5], extraGivens: 0, tries: 3 },
+  expert: { label: 'Expert', minLevel: 4, maxLevel: 4, sizes: [3, 3, 4, 4, 5, 5], extraGivens: 0, tries: 1 },
 };
 
 // combos[k][s] = masks of k distinct digits (1..9) summing to s
@@ -20,14 +23,13 @@ for (let m = 1; m <= ALL; m++) {
   COMBOS[bitCount(m)][s].push(m);
 }
 
-import { UNITS } from './board.js';
-
 const FULL_COMBOS = (size, sum) => (sum >= 0 && sum <= 45 ? COMBOS[size][sum] : []);
 
 /**
  * Count solutions (up to limit) with constraint propagation: peer elimination,
  * cage-combination pruning and hidden singles, then branch on the cell with
  * the fewest candidates. Collects the first two solutions in `out`.
+ * Independent of logic.js; the tests use it to double-check uniqueness.
  */
 export function countKillerSolutions(grid, cages, limit = 2, out = [], budget = Infinity) {
   let nodes = 0;
@@ -186,33 +188,43 @@ export function makeCages(solution, sizes, rng) {
     });
 }
 
+/** The givens needed to solve these cages with techniques up to maxLevel. */
+function addGivens(solution, cages, maxLevel, rng) {
+  const puzzle = new Int8Array(CELLS);
+  const givens = [];
+  for (;;) {
+    const r = grade(puzzle, maxLevel, cages);
+    if (r.solved) break;
+    // stuck: give away one of the cells that couldn't be worked out
+    const open = [];
+    for (let i = 0; i < CELLS; i++) if (!r.grid[i]) open.push(i);
+    const i = open[Math.floor(rng() * open.length)];
+    puzzle[i] = solution[i];
+    givens.push(i);
+  }
+  // later givens can make earlier ones unnecessary
+  for (const i of givens) {
+    puzzle[i] = 0;
+    if (!grade(puzzle, maxLevel, cages).solved) puzzle[i] = solution[i];
+  }
+  return puzzle;
+}
+
 export function generateKiller(difficulty = 'medium', seed = (Math.random() * 2 ** 32) >>> 0) {
   const diff = KILLER_DIFFICULTIES[difficulty] || KILLER_DIFFICULTIES.medium;
   const rng = mulberry32(seed);
-  const solution = randomSolution(rng);
-  const cages = makeCages(solution, diff.sizes, rng);
-  const puzzle = new Int8Array(CELLS);
-
-  // Add givens until the solution is unique: each time, reveal a cell where
-  // two solutions disagree. If the search runs too long, reveal a cell from
-  // the biggest cage to help it along (keeps generation fast on phones).
-  for (let guard = 0; guard < 81; guard++) {
-    const sols = [];
-    const n = countKillerSolutions(puzzle, cages, 2, sols, 4000);
-    if (n === 1) break;
-    let pool;
-    if (n === 2) {
-      pool = [];
-      for (let i = 0; i < CELLS; i++) if (sols[0][i] !== sols[1][i]) pool.push(i);
-    } else {
-      const open = (c) => c.cells.filter((i) => !puzzle[i]);
-      const big = cages.reduce((a, b) => (open(b).length > open(a).length ? b : a));
-      pool = open(big);
-    }
-    const i = pool[Math.floor(rng() * pool.length)];
-    puzzle[i] = solution[i];
+  let best = null;
+  for (let found = 0; found < diff.tries;) {
+    const solution = randomSolution(rng);
+    const cages = makeCages(solution, diff.sizes, rng);
+    const puzzle = addGivens(solution, cages, diff.maxLevel, rng);
+    if (grade(puzzle, diff.maxLevel, cages).level < diff.minLevel) continue;
+    found++;
+    const givens = puzzle.filter((v) => v).length;
+    if (!best || givens < best.givens) best = { solution, cages, puzzle, givens };
   }
-  // Easier levels get a few extra givens.
+  const { solution, cages, puzzle } = best;
+  // Easy gets a few extra numbers to start from.
   const empty = shuffle(Array.from({ length: CELLS }, (_, i) => i).filter((i) => !puzzle[i]), rng);
   for (const i of empty.slice(0, diff.extraGivens)) puzzle[i] = solution[i];
 

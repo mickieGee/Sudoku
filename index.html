@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Sudoku</title>
-<meta name="claude:search" content="An ad-free sudoku game with classic and killer modes, a random puzzle generator and four difficulty levels. Tap a cell and a number to play, switch to notes mode to pencil in small candidates, multi-select cells to note several at once, and undo or redo moves. A settings panel turns mistake checking on or off.">
+<meta name="claude:search" content="An ad-free sudoku game with classic and killer modes, a random puzzle generator and four difficulty levels. Tap a cell and a number to play, switch to notes mode to pencil in small candidates, multi-select cells to note several at once, and undo or redo moves. Hints explain the next step without giving the number away. A settings panel turns mistake checking on or off.">
 <meta name="theme-color" content="#ffffff">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -57,6 +57,16 @@
     <div id="board" class="board" role="grid" aria-label="Sudoku board"><svg id="cages" class="cages" viewBox="0 0 9 9" aria-hidden="true"></svg></div>
   </section>
 
+  <section id="hint" class="hint" aria-live="polite" hidden>
+    <div class="hint-head"><b id="hint-title"></b><span id="hint-count" class="muted"></span></div>
+    <p id="hint-text"></p>
+    <div class="hint-actions">
+      <button id="hint-close" type="button">Close</button>
+      <button id="hint-back" type="button">Back</button>
+      <button id="hint-next" type="button" class="strong">Next step</button>
+    </div>
+  </section>
+
   <nav class="tools">
     <button id="btn-undo" type="button" class="tool">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.5 8c-2.6 0-5 1-6.9 2.6L2 7v9h9l-3.6-3.6A8 8 0 0 1 20.1 16l2.4-.8A10.5 10.5 0 0 0 12.5 8z"/></svg>
@@ -77,6 +87,10 @@
     <button id="btn-select" type="button" class="tool toggle" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 3h8v8H3zm2 2v4h4V5zm8-2h8v8h-8zm0 10h8v8h-8zM3 13h8v8H3zm2 2v4h4v-4z"/></svg>
       <span>Select <b class="pill" id="sel-count">Off</b></span>
+    </button>
+    <button id="btn-hint" type="button" class="tool toggle" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 21h6v-1.5H9zM12 2a7 7 0 0 0-4 12.7V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 2zm2.3 11.4-.3.3V16h-4v-2.3l-.3-.3a5 5 0 1 1 4.6 0z"/></svg>
+      <span>Hint</span>
     </button>
   </nav>
 

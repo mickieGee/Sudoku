@@ -1,13 +1,16 @@
 // Random puzzle generator with a guaranteed unique solution.
-// Difficulty is controlled by the logic techniques a player needs (see grade()).
+// Difficulty is the hardest logic technique a player needs (see logic.js), so
+// every puzzle can be finished without guessing.
 import { CELLS } from './board.js';
-import { countSolutions, grade, shuffle } from './solver.js';
+import { countSolutions, shuffle, solve } from './solver.js';
+import { EXPERT_BANK } from './expert-bank.js';
+import { grade } from './logic.js';
 
 export const DIFFICULTIES = {
-  easy:   { label: 'Easy',   maxLevel: 1, minLevel: 1, minClues: 36, needsBeyond: false },
-  medium: { label: 'Medium', maxLevel: 1, minLevel: 1, minClues: 28, needsBeyond: false },
-  hard:   { label: 'Hard',   maxLevel: 3, minLevel: 2, minClues: 22, needsBeyond: false },
-  expert: { label: 'Expert', maxLevel: 4, minLevel: 4, minClues: 17, needsBeyond: true },
+  easy:   { label: 'Easy',   minLevel: 1, maxLevel: 1, minClues: 36 },
+  medium: { label: 'Medium', minLevel: 1, maxLevel: 1, minClues: 28 },
+  hard:   { label: 'Hard',   minLevel: 2, maxLevel: 3, minClues: 22 },
+  expert: { label: 'Expert', minLevel: 4, maxLevel: 4, minClues: 17 },
 };
 
 // Small seedable RNG so a puzzle can be reproduced from its seed.
@@ -29,58 +32,56 @@ export function randomSolution(rng) {
 }
 
 /**
- * Remove clues (in 180-degree symmetric pairs) while the puzzle keeps a unique
- * solution and stays within the allowed technique level.
+ * Remove clues (in 180-degree symmetric pairs) while the puzzle can still be
+ * solved with techniques up to diff.maxLevel, which also keeps it unique.
  */
-function dig(solution, diff, rng) {
-  const puzzle = Int8Array.from(solution);
-  const order = shuffle(Array.from({ length: 41 }, (_, i) => i), rng); // 0..40 covers pairs incl. centre
-  let clues = CELLS;
-  for (const i of order) {
+export function dig(full, diff, rng) {
+  const puzzle = Int8Array.from(full);
+  let clues = puzzle.reduce((n, v) => n + (v ? 1 : 0), 0);
+  for (const i of shuffle(Array.from({ length: 41 }, (_, k) => k), rng)) { // 0..40 covers pairs incl. centre
+    if (!puzzle[i]) continue;
     const j = CELLS - 1 - i;
     const n = i === j ? 1 : 2;
     if (clues - n < diff.minClues) continue;
     const a = puzzle[i], b = puzzle[j];
     puzzle[i] = 0; puzzle[j] = 0;
-    let ok = countSolutions(puzzle, 2) === 1;
-    if (ok && !diff.needsBeyond) ok = grade(puzzle, diff.maxLevel).solved;
-    if (ok) clues -= n;
+    if (grade(puzzle, diff.maxLevel).solved) clues -= n;
     else { puzzle[i] = a; puzzle[j] = b; }
   }
   return puzzle;
 }
 
-function fits(puzzle, diff) {
-  if (diff.needsBeyond) {
-    // Expert: not solvable with pairs/triples; needs fish or harder.
-    const r = grade(puzzle, 3);
-    return !r.solved;
-  }
-  const r = grade(puzzle, diff.maxLevel);
-  return r.solved && r.level >= diff.minLevel;
+/**
+ * Shuffle a puzzle into a different-looking one that is exactly as hard:
+ * renumber the digits, reorder rows and columns within and between their
+ * bands, and maybe mirror it over the diagonal.
+ */
+export function scramble(puzzle, rng) {
+  const digits = [0, ...shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9], rng)];
+  const lines = () => shuffle([0, 1, 2], rng).flatMap((b) => shuffle([0, 1, 2], rng).map((k) => b * 3 + k));
+  const rows = lines(), cols = lines(), flip = rng() < 0.5;
+  return Int8Array.from({ length: CELLS }, (_, i) => {
+    const r = rows[(i / 9) | 0], c = cols[i % 9];
+    return digits[puzzle[flip ? c * 9 + r : r * 9 + c]];
+  });
 }
 
-/**
- * Generate a puzzle. Returns { puzzle, solution, difficulty, seed }.
- * Tries several times to hit the exact difficulty band; falls back to the
- * last candidate (still unique) if it runs out of attempts.
- */
+/** Generate a puzzle. Returns { puzzle, solution, difficulty, seed }. */
 export function generate(difficulty = 'medium', seed = (Math.random() * 2 ** 32) >>> 0) {
   const diff = DIFFICULTIES[difficulty] || DIFFICULTIES.medium;
   const rng = mulberry32(seed);
-  let last = null;
-  const deadline = Date.now() + 4000;
-  for (let attempt = 0; attempt < 60; attempt++) {
-    const solution = randomSolution(rng);
-    const puzzle = dig(solution, diff, rng);
-    last = { puzzle, solution };
-    if (fits(puzzle, diff)) break;
-    if (Date.now() > deadline) break;
+  let puzzle, solution;
+  if (diff === DIFFICULTIES.expert) {
+    // Fewer than 1 in 100 random puzzles need an X-wing or swordfish and
+    // nothing harder. That search is too slow on a phone, so start from one
+    // that was found beforehand (tools/make-expert-bank.mjs) and scramble it.
+    puzzle = scramble([...EXPERT_BANK[Math.floor(rng() * EXPERT_BANK.length)]].map(Number), rng);
+    solution = solve(puzzle);
+  } else {
+    do {
+      solution = randomSolution(rng);
+      puzzle = dig(solution, diff, rng);
+    } while (grade(puzzle, diff.maxLevel).level < diff.minLevel);
   }
-  return {
-    puzzle: Array.from(last.puzzle),
-    solution: Array.from(last.solution),
-    difficulty,
-    seed,
-  };
+  return { puzzle: Array.from(puzzle), solution: Array.from(solution), difficulty, seed };
 }

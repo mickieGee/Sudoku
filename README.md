@@ -5,10 +5,12 @@ Plain HTML/CSS/JS, no build step, no dependencies.
 ## Layout
 - `src/core/` – game logic, no DOM. Reusable for the Android build and tests.
   - `board.js` – geometry as a list of *units* (rows, cols, boxes). Variants (killer cages etc.) add units/constraints here.
-  - `solver.js` – uniqueness counter + logic grader (singles → locked candidates → pairs/triples → X-wing/swordfish).
-  - `generator.js` – random unique puzzles; difficulty = techniques needed (Easy/Medium: singles, Hard: locked candidates or subsets, Expert: beyond pairs/triples).
+  - `solver.js` – backtracking solution counter.
+  - `logic.js` – solves with named techniques only (singles → locked candidates → pairs/triples → X-wing/swordfish, plus cage and rule-of-45 techniques for Killer). Grades puzzles and finds hints, so every generated puzzle can be explained without guessing.
+  - `generator.js` – random unique puzzles; difficulty = hardest technique needed (Easy/Medium: singles, Hard: locked candidates or subsets, Expert: X-wing or swordfish). Expert scrambles a puzzle from `expert-bank.js`, made with `tools/make-expert-bank.mjs`.
+  - `killer.js` – cages and Killer puzzles, graded the same way.
   - `game.js` – values, notes (bitmask per cell), undo/redo history, save/load.
-- `src/ui/` – the web UI (`app.js`) and storage wrapper (`storage.js`).
+- `src/ui/` – the web UI (`app.js`), hint texts (`hints.js`) and storage wrapper (`storage.js`).
 - `index.html`, `styles.css`, `manifest.webmanifest`, `icon.svg`.
 
 ## Run
